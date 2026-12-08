@@ -22,7 +22,7 @@
   var state = {
     util: "water", status: "out", filter: "problems",
     reports: [], notices: [], loaded: false, example: false,
-    mod: false, session: null
+    mod: false, session: null, scope: "area"
   };
 
   function store(k, v) {
@@ -34,6 +34,9 @@
     device = "d" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
     store("mw-device", device);
   }
+
+  var savedScope = store("mw-scope");
+  if (savedScope === "section" || savedScope === "area" || savedScope === "all") state.scope = savedScope;
 
   var sb = null;
   try {
@@ -74,6 +77,26 @@
     Array.prototype.forEach.call(g.querySelectorAll("button"), function (b) { b.setAttribute("aria-pressed", String(b.dataset.v === v)); });
   }
   function placeName(area, section) { return section ? area + ", " + section : area; }
+
+  // ---------- Viewing scope ----------
+  // The area and section picked in the report form double as "where I am".
+  // "section" shows that section plus whole-area reports (which affect everyone there),
+  // "area" shows the whole area, "all" shows every area.
+  function scopeNow() {
+    var area = areaSel.value, section = chosenSection();
+    var mode = state.scope === "section" && !section ? "area" : state.scope;
+    return { mode: mode, area: area, section: section };
+  }
+  function inScope(sc, area, section) {
+    if (sc.mode === "all") return true;
+    if (area !== sc.area && area !== ALL) return false;
+    if (sc.mode === "section") return !section || section === sc.section;
+    return true;
+  }
+  function scopeName(sc) {
+    if (sc.mode === "all") return "all of Madibeng";
+    return sc.mode === "section" ? placeName(sc.area, sc.section) : sc.area;
+  }
 
   // ---------- Normalise rows from the database ----------
   function toReport(r) {
@@ -218,6 +241,14 @@
     var b = e.target.closest("button"); if (!b) return;
     state.filter = b.dataset.v; pressGroup($("filter"), state.filter); render();
   });
+  $("scope").addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b || b.disabled) return;
+    setScope(b.dataset.v);
+  });
+  function setScope(v) {
+    state.scope = v; store("mw-scope", v); render();
+    var top = $("board-h"); if (top && top.scrollIntoView) top.scrollIntoView({ block: "nearest" });
+  }
 
   $("send").addEventListener("click", function () {
     if (!sb) { msg("send-msg", "Can't reach the report service. Check your connection and reload.", "err"); return; }
@@ -246,19 +277,20 @@
   });
 
   // ---------- Rendering ----------
-  function lane(util, area, entries, now, mine) {
+  function lane(util, area, entries, now, mine, sc) {
     var box = el("div", "lane");
     box.appendChild(el("div", "k", util === "water" ? "Water" : "Electricity"));
     var v = el("div", "v"), d = el("div", "d");
     box.appendChild(v); box.appendChild(d);
-    var notices = noticesFor(area, util, now);
+    entries = entries.filter(function (s) { return inScope(sc, area, s.section); });
+    var notices = noticesFor(area, util, now).filter(function (n) { return inScope(sc, n.area === ALL ? area : n.area, n.section); });
     var officialEnd = notices.some(function (n) { return n.end; });
 
     var live = entries.filter(function (s) { return !s.stale; });
     var problems = live.filter(isProblem).sort(function (a, b) { return RANK[b.status] - RANK[a.status] || a.since - b.since; });
 
     if (!entries.length) {
-      v.textContent = "No reports"; d.textContent = "Nothing in the last 24 h";
+      v.textContent = "No reports"; d.textContent = sc.mode === "section" ? "Nothing for " + sc.section + " in the last 24 h" : "Nothing in the last 24 h";
     } else if (problems.length) {
       var worst = problems[0].status;
       box.className = "lane " + worst;
@@ -304,10 +336,16 @@
     return box;
   }
 
-  function renderNotices(now) {
+  function renderNotices(now, sc) {
     var box = $("notices"); box.textContent = "";
-    var list = activeNotices(now);
-    if (!list.length) { box.appendChild(el("p", "sub tight", "No official notices right now.")); return; }
+    var all = activeNotices(now);
+    var list = all.filter(function (n) { return inScope(sc, n.area, n.section); });
+    if (!list.length) {
+      box.appendChild(el("p", "sub tight", sc.mode === "all" ? "No official notices right now." :
+        "No official notices for " + scopeName(sc) + " right now." +
+        (all.length ? " " + all.length + " elsewhere in Madibeng." : "")));
+      return;
+    }
     list.forEach(function (n) {
       var c = el("div", "notice " + n.util);
       c.appendChild(el("div", "t", placeName(n.area, n.section) + " · " + (n.util === "water" ? "Water" : "Electricity")));
@@ -347,16 +385,26 @@
     $("l-power").textContent = (cp === 1 ? "place" : "places") + " without power";
     $("l-reports").textContent = (cr === 1 ? "report" : "reports") + " in last 24 h";
 
-    renderNotices(now);
+    var sc = scopeNow();
+    renderNotices(now, sc);
 
     var myArea = areaSel.value, mySection = chosenSection();
+
+    // Scope control: buttons carry the real names, so it's clear what each one shows.
+    var sb1 = $("scope").querySelector('[data-v="section"]'), sb2 = $("scope").querySelector('[data-v="area"]');
+    sb1.textContent = mySection || "My section";
+    sb1.disabled = !mySection;
+    sb1.title = mySection ? "" : "Pick your section in the report form first";
+    sb2.textContent = myArea;
+    pressGroup($("scope"), sc.mode);
+    $("filter").hidden = sc.mode !== "all";
     var hasProblem = function (a) {
       var x = res.areas[a];
       return laneEntries(x, "water").some(isProblem) || laneEntries(x, "power").some(isProblem) ||
         noticesFor(a, "water", now).length > 0 || noticesFor(a, "power", now).length > 0;
     };
     var pool = AREAS.concat(names.filter(function (n) { return AREAS.indexOf(n) < 0; }));
-    var show = state.filter === "all" ? pool : pool.filter(hasProblem);
+    var show = sc.mode !== "all" ? [] : state.filter === "all" ? pool : pool.filter(hasProblem);
     if (show.indexOf(myArea) < 0) show.push(myArea);
     show.sort(function (a, b) {
       if (a === myArea) return -1; if (b === myArea) return 1;
@@ -372,17 +420,36 @@
       head.appendChild(el("div", "area-name", n));
       if (n === myArea) head.appendChild(el("span", "tag", mySection ? "Your area · " + mySection : "Your area"));
       var lanes = el("div", "lanes");
-      lanes.appendChild(lane("water", n, laneEntries(a, "water"), now, n === myArea ? mySection : ""));
-      lanes.appendChild(lane("power", n, laneEntries(a, "power"), now, n === myArea ? mySection : ""));
+      lanes.appendChild(lane("water", n, laneEntries(a, "water"), now, n === myArea ? mySection : "", sc));
+      lanes.appendChild(lane("power", n, laneEntries(a, "power"), now, n === myArea ? mySection : "", sc));
       card.appendChild(head); card.appendChild(lanes);
       board.appendChild(card);
     });
-    if (state.filter !== "all" && show.length === 1 && !hasProblem(myArea)) {
+    if (sc.mode === "all" && state.filter !== "all" && show.length === 1 && !hasProblem(myArea)) {
       board.appendChild(el("p", "sub", "No other outages reported right now. If yours is off, report it above."));
     }
 
     var feed = $("feed"); feed.textContent = "";
-    res.recent.slice(0, 20).forEach(function (r) {
+    var mineList = res.recent.filter(function (r) { return inScope(sc, r.area, r.section); });
+    var elsewhere = res.recent.length - mineList.length;
+    $("feed-h").textContent = sc.mode === "all" ? "Latest reports" : "Latest reports: " + scopeName(sc);
+
+    var note = $("scope-note"); note.textContent = "";
+    if (sc.mode === "all") {
+      note.textContent = "Showing every area. Tap your area to see only its reports.";
+    } else {
+      note.appendChild(document.createTextNode("Showing " + mineList.length + (mineList.length === 1 ? " report" : " reports") +
+        " for " + scopeName(sc) + (sc.mode === "section" ? " (plus whole-area reports)" : "") + ". "));
+      if (elsewhere) {
+        var more = el("button", "linkish", "See " + elsewhere + (elsewhere === 1 ? " other report" : " other reports"));
+        more.type = "button";
+        more.addEventListener("click", function () { setScope("all"); });
+        note.appendChild(more);
+      }
+      note.appendChild(el("span", "", (elsewhere ? ". " : "") + "To look somewhere else, change the area or section in the report form above."));
+    }
+
+    mineList.slice(0, 20).forEach(function (r) {
       var li = el("li");
       var tm = el("time", "", clock(r.t)); tm.dateTime = new Date(r.t).toISOString();
       var body = el("div");
@@ -392,7 +459,8 @@
       if (state.mod && r.id) { body.appendChild(document.createElement("br")); body.appendChild(removeButton("reports", r.id, "Remove report")); }
       li.appendChild(tm); li.appendChild(body); feed.appendChild(li);
     });
-    if (!res.recent.length) feed.appendChild(el("li", "sub", "No reports in the last 24 hours yet."));
+    if (!mineList.length) feed.appendChild(el("li", "sub", sc.mode === "all" ? "No reports in the last 24 hours yet." :
+      "No reports for " + scopeName(sc) + " in the last 24 hours. If yours is off, report it above."));
   }
 
   // ---------- Example data, shown only until the first real report ----------

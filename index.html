@@ -93,9 +93,18 @@
   </section>
 
   <section class="board-wrap" aria-labelledby="board-h">
+    <div class="scope-bar">
+      <span class="label" id="scope-l">Show reports for</span>
+      <div class="seg" role="group" aria-labelledby="scope-l" id="scope">
+        <button type="button" data-v="section" aria-pressed="false">My section</button>
+        <button type="button" data-v="area" aria-pressed="true">My area</button>
+        <button type="button" data-v="all" aria-pressed="false">All of Madibeng</button>
+      </div>
+      <p class="sub tight" id="scope-note" role="status"></p>
+    </div>
     <div class="tools">
-      <h2 id="board-h">Status by area</h2>
-      <div class="seg" role="group" aria-label="Show" id="filter">
+      <h2 id="board-h">Status</h2>
+      <div class="seg" role="group" aria-label="Show" id="filter" hidden>
         <button type="button" data-v="problems" aria-pressed="true">Problems only</button>
         <button type="button" data-v="all" aria-pressed="false">All areas</button>
       </div>
